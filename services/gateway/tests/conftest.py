@@ -16,6 +16,10 @@ tenants:
   - name: beta
     api_key: test-key-beta
     daily_token_quota: 50
+  - name: hub
+    api_key: test-key-hub
+    daily_token_quota: 50
+    delegate: true
 """
 
 
@@ -94,3 +98,7 @@ def chat_request(stream=False, temperature=1.0, content="hi"):
 
 AUTH = {"Authorization": "Bearer test-key-alpha"}
 AUTH_BETA = {"Authorization": "Bearer test-key-beta"}
+
+
+def auth_sub(subtenant):
+    return {"Authorization": "Bearer test-key-hub", "X-Forge-Subtenant": subtenant}

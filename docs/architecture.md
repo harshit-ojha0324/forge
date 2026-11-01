@@ -92,6 +92,16 @@ loop is the insertion point.
 ## 5. Multi-tenancy
 
 - **Identity**: API key → tenant, loaded from a Secret-mounted YAML.
+- **Delegated customers**: a tenant marked `delegate: true` is a trusted
+  service with customers of its own. Each request names one in
+  `X-Forge-Subtenant`, and forge treats `<tenant>/<customer>` as a tenant
+  with its own quota, cache and queue, sized by the delegate's
+  `daily_token_quota` and `weight`. Nothing is provisioned per customer, so
+  there is no file to edit and no reload to wait for. Forge trusts the
+  delegate to name customers honestly; other keys get 403 for sending the
+  header, and a delegate gets 400 for omitting it. Metrics stay labelled
+  with the delegate, to keep series bounded; per-customer numbers come from
+  `/v1/usage`, which honours the header.
 - **Quotas**: daily token budgets in Redis (`forge:usage:{tenant}:{day}`),
   checked at admission, charged after the response when true usage is
   known. Concurrent requests can overshoot by up to `max_concurrency`

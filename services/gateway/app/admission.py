@@ -74,7 +74,7 @@ class AdmissionController:
 
         future: asyncio.Future = asyncio.get_running_loop().create_future()
         queue.waiters.append(future)
-        metrics.QUEUE_WAITING.labels(tenant).inc()
+        metrics.QUEUE_WAITING.labels(metrics.tenant_label(tenant)).inc()
         try:
             try:
                 await asyncio.wait_for(future, self._wait_timeout_s)
@@ -91,7 +91,7 @@ class AdmissionController:
                     self.release()
                 raise
         finally:
-            metrics.QUEUE_WAITING.labels(tenant).dec()
+            metrics.QUEUE_WAITING.labels(metrics.tenant_label(tenant)).dec()
         # Granted: the releasing request's slot transferred to us —
         # in_flight was never decremented, so nothing to increment.
 

@@ -19,6 +19,10 @@ class Tenant(BaseModel):
     # Fair-queueing share under contention: weight 2 gets ~2x the slots
     # of weight 1 while both are queued. Slots, not tokens (see admission.py).
     weight: int = 1
+    # A trusted service with customers of its own. Each request names one in
+    # X-Forge-Subtenant and gets a quota, cache and queue of its own, sized by
+    # daily_token_quota and weight above, with nothing to provision per customer.
+    delegate: bool = False
 
 
 class Settings(BaseSettings):

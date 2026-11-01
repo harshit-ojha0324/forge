@@ -7,7 +7,7 @@ import respx
 from prometheus_client import REGISTRY
 
 from app import routes
-from conftest import AUTH, AUTH_BETA, chat_request, completion_body
+from conftest import AUTH, AUTH_BETA, auth_sub, chat_request, completion_body
 
 PRIMARY = "http://primary.test/v1/chat/completions"
 FALLBACK = "http://fallback.test/v1/chat/completions"
@@ -383,3 +383,93 @@ async def test_malformed_tenants_file_keeps_current_config(client, tenants_file)
     assert reload_tenants(client.forge_app.state) is False
     r = await client.get("/v1/usage", headers=AUTH)
     assert r.status_code == 200  # still serving on the last good config
+
+
+@respx.mock
+async def test_delegate_subtenants_have_separate_quotas(client):
+    respx.post(PRIMARY).respond(
+        json=completion_body(prompt_tokens=30, completion_tokens=30)
+    )
+    r = await client.post("/v1/chat/completions", json=chat_request(), headers=auth_sub("w1"))
+    assert r.status_code == 200  # 60 tokens consumed of a 50-token quota
+    r = await client.post("/v1/chat/completions", json=chat_request(), headers=auth_sub("w1"))
+    assert r.status_code == 429
+
+    # w2 is on the same key but has its own budget, and appears unprovisioned
+    r = await client.post("/v1/chat/completions", json=chat_request(), headers=auth_sub("w2"))
+    assert r.status_code == 200
+    usage = await client.get("/v1/usage", headers=auth_sub("w1"))
+    assert usage.json()["tenant"] == "hub/w1"
+    assert usage.json()["used_tokens"] == 60
+    assert usage.json()["daily_token_quota"] == 50
+
+
+@respx.mock
+async def test_delegate_subtenants_have_separate_caches(client):
+    route = respx.post(PRIMARY).respond(json=completion_body())
+    body = chat_request(temperature=0)
+    for sub, expected in [("w1", "miss"), ("w1", "hit"), ("w2", "miss")]:
+        r = await client.post("/v1/chat/completions", json=body, headers=auth_sub(sub))
+        assert r.headers["x-forge-cache"] == expected, sub
+    assert route.call_count == 2
+
+
+@respx.mock
+async def test_delegate_subtenants_have_separate_queues(client):
+    release = asyncio.Event()
+
+    async def slow(_request):
+        await release.wait()
+        return httpx.Response(200, json=completion_body())
+
+    respx.post(PRIMARY).mock(side_effect=slow)
+    post = lambda sub: client.post(
+        "/v1/chat/completions", json=chat_request(), headers=auth_sub(sub)
+    )
+    # w1 takes both slots and fills its own queue of two
+    flood = [asyncio.create_task(post("w1")) for _ in range(4)]
+    await asyncio.sleep(0.05)
+    assert (await post("w1")).status_code == 429
+
+    # w2 still gets a place in a queue of its own
+    other = asyncio.create_task(post("w2"))
+    await asyncio.sleep(0.05)
+    assert not other.done()
+    release.set()
+    assert (await other).status_code == 200
+    assert [r.status_code for r in await asyncio.gather(*flood)] == [200] * 4
+
+
+@respx.mock
+async def test_subtenants_share_the_delegates_metric_label(client):
+    respx.post(PRIMARY).respond(json=completion_body())
+    labels = {"tenant": "hub", "backend": "vllm", "outcome": "ok"}
+    before = REGISTRY.get_sample_value("forge_requests_total", labels) or 0
+    for sub in ("metric-w1", "metric-w2"):
+        await client.post("/v1/chat/completions", json=chat_request(), headers=auth_sub(sub))
+    assert REGISTRY.get_sample_value("forge_requests_total", labels) == before + 2
+    assert "metric-w1" not in (await client.get("/metrics")).text
+
+
+async def test_only_delegates_can_name_a_subtenant(client):
+    for path, call in [("/v1/usage", client.get), ("/v1/chat/completions", client.post)]:
+        kwargs = {"json": chat_request()} if call == client.post else {}
+        r = await call(path, headers={**AUTH, "X-Forge-Subtenant": "w1"}, **kwargs)
+        assert r.status_code == 403
+        assert r.json()["error"]["type"] == "subtenant_forbidden"
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Authorization": "Bearer test-key-hub"},  # would pool every customer's budget
+        auth_sub(""),
+        auth_sub("a/b"),
+        auth_sub("a:b"),
+        auth_sub("x" * 65),
+    ],
+)
+async def test_delegate_needs_a_valid_subtenant(client, headers):
+    r = await client.post("/v1/chat/completions", json=chat_request(), headers=headers)
+    assert r.status_code == 400
+    assert r.json()["error"]["type"] == "invalid_subtenant"

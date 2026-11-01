@@ -100,6 +100,11 @@ GPU batch capacity is the scarce resource worth protecting.
   queue; freed slots are granted by smooth weighted round-robin, so a
   flooding tenant 429s itself while everyone else keeps their latency.
   Fairness is slot-based (honest limit: not token-cost-based, yet).
+- **Services bring their own customers.** A tenant marked `delegate: true`
+  names a customer per request in `X-Forge-Subtenant`, and each customer
+  gets its own quota, cache and queue with nothing to provision. The trust
+  is in the delegate's key, so only keys marked that way may send the
+  header. Metrics stay per delegate to keep series bounded.
 - **Caller errors never fail over.** A bad request (400, context too
   long) is the caller's fault and passes straight through. 5xx, transport
   errors, garbage 2xx bodies, and an upstream 401/403 (the *gateway's*

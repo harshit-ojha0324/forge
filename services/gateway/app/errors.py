@@ -15,6 +15,16 @@ class AuthError(ForgeError):
     error_type = "invalid_api_key"
 
 
+class SubtenantForbidden(AuthError):
+    status_code = 403
+    error_type = "subtenant_forbidden"
+
+
+class InvalidSubtenant(AuthError):
+    status_code = 400
+    error_type = "invalid_subtenant"
+
+
 class QuotaExceeded(ForgeError):
     status_code = 429
     error_type = "quota_exhausted"

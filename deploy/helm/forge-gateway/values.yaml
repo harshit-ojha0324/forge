@@ -51,6 +51,12 @@ tenants:
   - name: demo
     api_key: forge-demo-CHANGE-ME
     daily_token_quota: 100000
+  # A service with customers of its own: every request names one in
+  # X-Forge-Subtenant, and the quota and weight apply to each of them.
+  # - name: atlas
+  #   api_key: forge-atlas-CHANGE-ME
+  #   daily_token_quota: 200000
+  #   delegate: true
 tenantsExistingSecret: "forge-tenants-prod"
 
 # Two replicas on spot nodes: never let a drain take both at once.

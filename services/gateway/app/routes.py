@@ -10,6 +10,7 @@ terminates the response (and counts against the breaker).
 """
 import asyncio
 import json
+import re
 import time
 
 from fastapi import APIRouter, Request
@@ -29,13 +30,17 @@ from .errors import (
     AllBackendsFailed,
     AuthError,
     ForgeError,
+    InvalidSubtenant,
     QueueFull,
     QueueWaitTimeout,
     QuotaExceeded,
+    SubtenantForbidden,
     UsageUnavailable,
 )
 
 router = APIRouter()
+
+SUBTENANT_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 # The event loop only weakly references tasks: without a strong reference
 # a fire-and-forget breaker update or quota charge can be garbage-collected
@@ -58,7 +63,20 @@ def authenticate(request: Request) -> Tenant:
     tenant = request.app.state.tenants.get(key)
     if tenant is None:
         raise AuthError("invalid or missing API key")
-    return tenant
+
+    subtenant = request.headers.get("x-forge-subtenant")
+    if not tenant.delegate:
+        if subtenant is not None:
+            raise SubtenantForbidden("this API key can't name a subtenant")
+        return tenant
+    # Required, so a delegate can't pool all its customers into one budget by
+    # forgetting the header. The character set keeps "/" out of the id, which
+    # metrics.tenant_label relies on.
+    if subtenant is None or not SUBTENANT_ID.fullmatch(subtenant):
+        raise InvalidSubtenant(
+            "X-Forge-Subtenant must be 1-64 letters, digits, '-' or '_'"
+        )
+    return tenant.model_copy(update={"name": f"{tenant.name}/{subtenant}"})
 
 
 def error_response(err: ForgeError, retry_after: int | None = None) -> JSONResponse:
@@ -162,14 +180,14 @@ async def chat_completions(request: Request):
             await state.quotas.check(tenant)
         except QuotaExceeded as err:
             metrics.SHED.labels(reason="quota").inc()
-            metrics.REQUESTS.labels(tenant.name, "none", "quota_exhausted").inc()
+            metrics.REQUESTS.labels(metrics.tenant_label(tenant.name), "none", "quota_exhausted").inc()
             span.set_attribute("forge.outcome", "quota_exhausted")
             return error_response(err, retry_after=3600)
 
         cached = await state.cache.get(tenant.name, payload)
         if cached is not None:
             metrics.CACHE_EVENTS.labels(result="hit").inc()
-            metrics.REQUESTS.labels(tenant.name, "cache", "ok").inc()
+            metrics.REQUESTS.labels(metrics.tenant_label(tenant.name), "cache", "ok").inc()
             span.set_attribute("forge.backend", "cache")
             return JSONResponse(
                 cached, headers={"x-forge-backend": "cache", "x-forge-cache": "hit"}
@@ -184,24 +202,24 @@ async def chat_completions(request: Request):
                 return await _handle_unary(state, tenant, payload, span, started)
         except (QueueFull, QueueWaitTimeout) as err:
             metrics.SHED.labels(reason=err.error_type).inc()
-            metrics.REQUESTS.labels(tenant.name, "none", err.error_type).inc()
+            metrics.REQUESTS.labels(metrics.tenant_label(tenant.name), "none", err.error_type).inc()
             span.set_attribute("forge.outcome", err.error_type)
             return error_response(err, retry_after=1)
         except UpstreamClientError as err:
-            metrics.REQUESTS.labels(tenant.name, "upstream", "client_error").inc()
+            metrics.REQUESTS.labels(metrics.tenant_label(tenant.name), "upstream", "client_error").inc()
             try:
                 body = json.loads(err.body)
             except json.JSONDecodeError:
                 body = {"error": {"message": err.body, "type": "upstream_error"}}
             return JSONResponse(body, status_code=err.status_code)
         except AllBackendsFailed as err:
-            metrics.REQUESTS.labels(tenant.name, "none", "all_backends_failed").inc()
+            metrics.REQUESTS.labels(metrics.tenant_label(tenant.name), "none", "all_backends_failed").inc()
             span.set_attribute("forge.outcome", "all_backends_failed")
             return error_response(err)
         except Exception:
             # Anything unexpected is still a client-visible 500: count it so
             # the error-rate SLO alert sees it.
-            metrics.REQUESTS.labels(tenant.name, "none", "error").inc()
+            metrics.REQUESTS.labels(metrics.tenant_label(tenant.name), "none", "error").inc()
             span.set_attribute("forge.outcome", "error")
             raise
 
@@ -219,10 +237,10 @@ async def _handle_unary(state, tenant, payload, span, started) -> JSONResponse:
             )
         )
     await state.quotas.consume(tenant, prompt_toks + completion_toks)
-    metrics.TOKENS.labels(tenant.name, "prompt").inc(prompt_toks)
-    metrics.TOKENS.labels(tenant.name, "completion").inc(completion_toks)
+    metrics.TOKENS.labels(metrics.tenant_label(tenant.name), "prompt").inc(prompt_toks)
+    metrics.TOKENS.labels(metrics.tenant_label(tenant.name), "completion").inc(completion_toks)
     metrics.LATENCY.labels(backend.name).observe(time.monotonic() - started)
-    metrics.REQUESTS.labels(tenant.name, backend.name, "ok").inc()
+    metrics.REQUESTS.labels(metrics.tenant_label(tenant.name), backend.name, "ok").inc()
     if await state.cache.put(tenant.name, payload, response):
         metrics.CACHE_EVENTS.labels(result="store").inc()
     span.set_attribute("forge.backend", backend.name)
@@ -295,10 +313,10 @@ async def _forward_stream(
             # No usage chunk from upstream: estimate both sides, as unary does.
             prompt_toks = estimate_tokens(json.dumps(payload.get("messages", [])))
             completion_toks = max(completion_chars // 4, 1)
-        metrics.TOKENS.labels(tenant.name, "prompt").inc(prompt_toks)
-        metrics.TOKENS.labels(tenant.name, "completion").inc(completion_toks)
+        metrics.TOKENS.labels(metrics.tenant_label(tenant.name), "prompt").inc(prompt_toks)
+        metrics.TOKENS.labels(metrics.tenant_label(tenant.name), "completion").inc(completion_toks)
         metrics.LATENCY.labels(backend.name).observe(time.monotonic() - started)
-        metrics.REQUESTS.labels(tenant.name, backend.name, outcome).inc()
+        metrics.REQUESTS.labels(metrics.tenant_label(tenant.name), backend.name, outcome).inc()
         _spawn(_finalize_stream(state, tenant, handle, prompt_toks + completion_toks))
 
 

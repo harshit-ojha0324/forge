@@ -6,6 +6,15 @@ from prometheus_client import Counter, Gauge, Histogram
 LATENCY_BUCKETS = (0.05, 0.1, 0.25, 0.5, 1, 2, 4, 8, 16, 30, 60)
 TTFT_BUCKETS = (0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 4, 8)
 
+
+def tenant_label(tenant: str) -> str:
+    """A delegate's customers ("atlas/42") count under the delegate: one label
+    per configured tenant keeps the series bounded however many customers it
+    has. Per-customer numbers come from /v1/usage."""
+    return tenant.partition("/")[0]
+
+
+
 REQUESTS = Counter(
     "forge_requests_total",
     "Chat completion requests by tenant, serving backend and outcome",
