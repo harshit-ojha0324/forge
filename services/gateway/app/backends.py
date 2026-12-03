@@ -47,6 +47,16 @@ class Backend:
             rewritten.setdefault("stream_options", {"include_usage": True})
         return rewritten
 
+    async def reachable(self) -> bool:
+        """Cheap liveness probe: lists models, generates nothing."""
+        try:
+            response = await self._client.get(
+                f"{self.base_url}/models", headers=self._headers, timeout=2.0
+            )
+        except httpx.HTTPError:
+            return False
+        return not _is_backend_fault(response.status_code)
+
     async def chat(self, payload: dict) -> dict:
         try:
             response = await self._client.post(

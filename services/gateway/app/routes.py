@@ -131,6 +131,22 @@ async def healthz():
     return {"status": "ok"}
 
 
+@router.get("/readyz")
+async def readyz(request: Request):
+    """Can this region serve? For the load balancer that picks a region.
+
+    One backend is enough: the breaker handles a dead primary in-region, so
+    traffic should only leave when neither answers. Not for the kubelet (that
+    is /healthz: a restart can't fix an upstream), and not for the public
+    internet (every call costs two upstream requests)."""
+    state = request.app.state
+    up = await asyncio.gather(state.primary.reachable(), state.fallback.reachable())
+    return JSONResponse(
+        {state.primary.name: up[0], state.fallback.name: up[1]},
+        status_code=200 if any(up) else 503,
+    )
+
+
 @router.get("/v1/models")
 async def models(request: Request):
     alias = request.app.state.settings.model_alias

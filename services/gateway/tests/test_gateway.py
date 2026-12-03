@@ -187,6 +187,22 @@ async def test_all_backends_down_returns_502(client):
     assert r.json()["error"]["type"] == "all_backends_failed"
 
 
+@pytest.mark.parametrize(
+    ("primary", "fallback", "expected"),
+    [(200, 200, 200), (None, 200, 200), (200, 401, 200), (None, 500, 503), (None, None, 503)],
+)
+@respx.mock
+async def test_readyz_fails_only_when_no_backend_can_serve(client, primary, fallback, expected):
+    for host, status in (("primary", primary), ("fallback", fallback)):
+        route = respx.get(f"http://{host}.test/v1/models")
+        if status is None:
+            route.mock(side_effect=httpx.ConnectError("down"))
+        else:
+            route.respond(status_code=status)
+    assert (await client.get("/readyz")).status_code == expected
+    assert (await client.get("/healthz")).status_code == 200  # never restart the pod for it
+
+
 @respx.mock
 async def test_unexpected_exception_is_counted_for_the_slo_alert(client):
     labels = {"tenant": "alpha", "backend": "none", "outcome": "error"}
