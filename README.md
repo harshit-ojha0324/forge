@@ -45,7 +45,16 @@ make up      # full stack on docker-compose: gateway, mock backends, redis,
              # prometheus, grafana, jaeger
 make demo    # 60s load + kill + revive; watch localhost:3000/d/forge-overview
 make evals   # the 26-check deploy gate, incl. the failover drill
+make demo-regions  # two regions behind a load balancer; one loses every backend
 ```
+
+`make demo-regions` is the next failure up: not a dead primary, but a region
+where nothing can answer. Measured on a laptop with mock backends, 12
+concurrent clients that never retry: region b took all the traffic after
+about 11 seconds, and region a rejoined by itself once its backends were
+back. 1,310 requests succeeded and **144 failed**, all of them inside those
+11 seconds. Unlike the in-region failover this one isn't free: see
+[architecture.md §11](docs/architecture.md#11-more-than-one-region).
 
 ## Architecture
 
@@ -327,7 +336,7 @@ dead config and wrappers.
 
 | Path | What it is |
 |---|---|
-| [`services/gateway/`](services/gateway/) | The inference gateway (FastAPI), breaker, fair queueing, quotas, cache, failover. 39 unit tests. |
+| [`services/gateway/`](services/gateway/) | The inference gateway (FastAPI), breaker, fair queueing, quotas, cache, failover. 55 unit tests. |
 | [`services/mock-llm/`](services/mock-llm/) | OpenAI-compatible mock model server with failure injection (`POST /control`) |
 | [`services/agent-demo/`](services/agent-demo/) | LangGraph smart-city agent running as tenant #1 |
 | [`infra/aws/`](infra/aws/) | EKS, VPC/NAT, Karpenter (spot GPU + interruption queue), ECR, GitHub OIDC CI role, FIS spot drill |
@@ -335,7 +344,7 @@ dead config and wrappers.
 | [`deploy/helm/`](deploy/helm/) | Charts: gateway (+ the Grafana dashboard and SLO alert rules, shared with the local stack), vllm, redis, mock-llm |
 | [`deploy/argocd/`](deploy/argocd/) | App-of-apps, the cluster's table of contents in git |
 | [`deploy/karpenter/`](deploy/karpenter/) | GPU NodePool + EC2NodeClass (what Karpenter may launch) |
-| [`deploy/local/`](deploy/local/) | docker-compose stack mirroring the cluster |
+| [`deploy/local/`](deploy/local/) | docker-compose stack mirroring the cluster, and a two-region version (`regions.yml`) |
 | [`evals/`](evals/) | The 20-prompt eval set + the deploy-gate script |
 | [`loadtest/`](loadtest/) | Python load generator (drives `make demo` / `make loadgen`) |
 | [`docs/`](docs/) | [Architecture](docs/architecture.md) · [GPU-loss runbook](docs/runbook-gpu-node-loss.md) · [Cost breakdown](docs/cost.md) · [AWS setup](docs/aws-setup.md) · [GCP setup (archived)](docs/gcp-setup.md) |

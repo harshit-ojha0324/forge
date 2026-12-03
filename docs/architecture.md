@@ -179,7 +179,36 @@ swapping models requires no client change.
 | Traffic spike 3x | queue absorbs the burst, then 429s with Retry-After; `ForgeTenantQueueSaturated` warns; dashboards show shed rate for the scaling decision. |
 | Bad deploy of the gateway | eval gate blocks the image publish; if something ships anyway, ArgoCD rollback = git revert. |
 
-## 11. Known limitations (v1)
+## 11. More than one region
+
+Simulated locally (`make demo-regions`), **not deployed**. Each region is a
+complete Forge: gateway, Redis, vLLM, fallback. One entry point spreads
+users across the healthy ones. On AWS that would be Global Accelerator in
+front of an ALB per region; locally one HAProxy plays both.
+
+- **Two levels of failover.** A dead primary stays in-region: the breaker
+  moves to the fallback and clients see nothing. Traffic leaves a region
+  only when neither backend answers, which is what `/readyz` reports (503).
+  `/healthz` can't be used for this: it says ok as long as the process runs,
+  and with it the demo never moves the traffic.
+- **Detection costs errors.** The check runs every 5 s and needs two
+  failures, the fastest an ALB allows. Until then the sick region's share
+  of requests gets 502s. Nothing replays them in the other region, so
+  clients need to retry.
+- **Quotas are split, not shared.** Each region meters in its own Redis;
+  `FORGE_QUOTA_REGIONS=2` makes each enforce half. The price: when one
+  region is down, or a tenant only ever lands on one, that tenant gets half
+  its quota.
+- **The cache stays regional.** The only cost is a lower hit rate.
+- **Don't expose `/readyz` or `/metrics`.** The load balancer forwards only
+  `/v1/*`; each `/readyz` call makes two upstream requests.
+
+What the simulation doesn't show: distance between regions, TLS, DNS,
+Global Accelerator keeping existing connections on a region after it goes
+unhealthy, and a provider-wide Gemini outage, which would hit every region's
+fallback at once.
+
+## 12. Known limitations (v1)
 
 - Redis is single-node (lab-grade) — Memorystore or Redis Sentinel for
   real use; its failure degrades metering/caching (fail-open) rather
@@ -189,4 +218,5 @@ swapping models requires no client change.
 - Fair queueing shares slots, not token cost (§4); no per-second rate
   limiter distinct from daily quotas.
 - Exact-match cache only; semantic cache is a drop-in upgrade point.
-- Single region, single GPU node — no cross-zone HA for the primary model.
+- Deployed as a single region with a single GPU node: no cross-zone HA for
+  the primary model. Multi-region exists only as a local simulation (§11).
