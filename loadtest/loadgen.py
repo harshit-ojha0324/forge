@@ -63,6 +63,8 @@ async def worker(client: httpx.AsyncClient, args, stats: Stats, stop: asyncio.Ev
             stats.record("transport_error")
             continue
         latency = time.monotonic() - started
+        if region := r.headers.get("x-forge-region"):  # set by a multi-region LB
+            stats.record(f"region:{region}")
         if r.status_code == 200:
             stats.record(f"ok:{r.headers.get('x-forge-backend', '?')}", latency)
         elif r.status_code == 429:
@@ -70,6 +72,7 @@ async def worker(client: httpx.AsyncClient, args, stats: Stats, stop: asyncio.Ev
             await asyncio.sleep(0.2)
         elif r.status_code >= 500:
             stats.record("5xx")
+            await asyncio.sleep(0.2)  # back off like a real client, not a tight loop
         else:
             stats.record(f"http_{r.status_code}")
 
@@ -97,9 +100,13 @@ async def main():
             other = sum(
                 v for k, v in w.items()
                 if k not in ("ok:vllm", "ok:gemini", "ok:cache", "429", "5xx")
+                and not k.startswith("region:")
+            )
+            regions = "  ".join(
+                f"{k}={v}" for k, v in sorted(w.items()) if k.startswith("region:")
             )
             print(f"{t + 1:>4} {w['ok:vllm']:>8} {w['ok:gemini']:>10} {w['ok:cache']:>9} "
-                  f"{w['429']:>5} {w['5xx']:>5} {other:>6}")
+                  f"{w['429']:>5} {w['5xx']:>5} {other:>6}  {regions}".rstrip())
         stop.set()
         for task in workers:
             task.cancel()

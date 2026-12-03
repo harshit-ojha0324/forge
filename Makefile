@@ -1,5 +1,5 @@
 # Forge — day-to-day commands. `make help` lists them.
-.PHONY: help test up down demo evals loadgen agent tf-validate helm-lint
+.PHONY: help test up down demo demo-regions evals loadgen agent tf-validate helm-lint
 
 help:
 	@grep -E '^[a-z-]+:.*##' Makefile | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -15,6 +15,9 @@ down: ## stop the local stack
 
 demo: ## the failover demo: load + mid-run primary kill + recovery
 	./scripts/demo-failover.sh
+
+demo-regions: ## the two-region demo: load + lose a whole region + recovery
+	./scripts/demo-regions.sh
 
 EVAL_PY ?= services/gateway/.venv/bin/python
 
