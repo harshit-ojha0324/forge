@@ -43,6 +43,11 @@ alternative is an on-demand rebuild (no spot, Cluster Autoscaler instead
 of Karpenter, CI keys instead of OIDC), which costs more and drops the
 parts worth defending in an interview.
 
+**Before you activate:** it
+[can't be reversed](https://docs.aws.amazon.com/accounts/latest/reference/activate-advanced-features.html),
+and it removes any spend limit and stops you creating a new one. From then
+on the budget in §1 only sends alerts; nothing pauses the project.
+
 Projects are also single-region: everything must live in the project's
 assigned region (this repo defaults to `us-east-2`).
 
