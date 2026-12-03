@@ -8,7 +8,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings
 
 
@@ -55,6 +55,11 @@ class Settings(BaseSettings):
     cache_ttl_s: int = 300
 
     redis_url: str = "redis://redis:6379/0"
+    # How many regions serve the same tenants. Each counts usage in its own
+    # Redis, so each enforces an equal share of the daily quota.
+    # ponytail: fixed shares, so a tenant is capped at its share when traffic
+    # lands on one region. Replicated per-region counters if that matters.
+    quota_regions: int = Field(default=1, ge=1)
     tenants_file: str = "/etc/forge/tenants.yaml"
     # How often to re-read tenants_file. Kubernetes updates a mounted
     # Secret in place (~1 min), so key rotation needs no pod restart.
@@ -76,8 +81,11 @@ def tenants_fingerprint(path: str) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def load_tenants(path: str) -> dict[str, Tenant]:
-    """Load tenants keyed by API key for O(1) auth lookup."""
+def load_tenants(path: str, quota_regions: int = 1) -> dict[str, Tenant]:
+    """Load tenants keyed by API key for O(1) auth lookup, each with this
+    region's share of its daily quota."""
     raw = yaml.safe_load(Path(path).read_text())
     tenants = [Tenant(**t) for t in raw["tenants"]]
+    for t in tenants:
+        t.daily_token_quota //= quota_regions
     return {t.api_key: t for t in tenants}

@@ -390,6 +390,22 @@ async def test_rotated_tenant_keys_apply_without_restart(client, tenants_file):
     assert reload_tenants(state) is False  # unchanged file is a no-op
 
 
+async def test_each_region_enforces_its_share_of_the_quota(settings, tenants_file, client):
+    """Two regions with separate Redis must not hand out twice the quota,
+    including after a key rotation reloads the file."""
+    from app.config import load_tenants
+    from app.main import reload_tenants
+
+    assert load_tenants(tenants_file, 2)["test-key-alpha"].daily_token_quota == 50_000
+
+    settings.quota_regions = 2
+    with open(tenants_file, "a") as f:
+        f.write("\n# rotated\n")
+    assert reload_tenants(client.forge_app.state) is True
+    usage = await client.get("/v1/usage", headers=AUTH)
+    assert usage.json()["daily_token_quota"] == 50_000
+
+
 async def test_malformed_tenants_file_keeps_current_config(client, tenants_file):
     from pathlib import Path
 

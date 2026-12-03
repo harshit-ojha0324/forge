@@ -32,7 +32,7 @@ def reload_tenants(state) -> bool:
         fingerprint = tenants_fingerprint(path)
         if fingerprint == state.tenants_fingerprint:
             return False
-        tenants = load_tenants(path)
+        tenants = load_tenants(path, state.settings.quota_regions)
     except Exception as exc:
         log.error("tenants reload failed, keeping current config: %r", exc)
         return False
@@ -54,7 +54,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.settings = settings
-        app.state.tenants = load_tenants(settings.tenants_file)
+        app.state.tenants = load_tenants(
+            settings.tenants_file, settings.quota_regions
+        )
         app.state.tenants_fingerprint = tenants_fingerprint(settings.tenants_file)
         app.state.redis = aioredis.from_url(settings.redis_url, decode_responses=True)
         app.state.http = httpx.AsyncClient(
