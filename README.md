@@ -3,7 +3,6 @@
 [![CI](https://github.com/harshit-ojha0324/forge/actions/workflows/ci.yml/badge.svg)](https://github.com/harshit-ojha0324/forge/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Python](https://img.shields.io/badge/python-3.12-blue)
-![GKE](https://img.shields.io/badge/GKE-private%20nodes-4285F4?logo=googlecloud&logoColor=white)
 ![GitOps](https://img.shields.io/badge/deploys-ArgoCD-orange?logo=argo&logoColor=white)
 
 An inference gateway + agent runtime on Kubernetes: one OpenAI-compatible
@@ -11,10 +10,15 @@ endpoint in front of self-hosted **vLLM** (spot GPU, scale-to-zero) with
 **circuit-breaker failover to Gemini**, per-tenant API keys, token quotas,
 **weighted fair queueing with per-tenant load shedding**, a Redis response
 cache, and full observability. Provisioned by **Terraform** (built and
-drilled on GKE; now moving to **EKS + Karpenter**), deployed by
+drilled on GKE in July 2026; now moving to **EKS + Karpenter**), deployed by
 **ArgoCD** (a git push is the only deploy mechanism), with **keyless CI**
 (OIDC federation, no credentials anywhere) gated by an **eval suite that
 includes live failover and tenant-isolation drills**.
+
+**Where it stands:** it runs locally today. The GKE build is archived and the
+AWS port isn't applied yet, so nothing is deployed. The fallback in every run
+below is a mock that speaks Gemini's OpenAI-compatible API; real Gemini is a
+URL and a key away, but hasn't been tested here.
 
 ## The demo: kill the primary model server under load
 
@@ -27,7 +31,7 @@ stays pinned at 0.00%. When the primary comes back, a single half-open
 probe closes the breaker and traffic returns home (blue).*
 
 Numbers from that run (local stack, mock model backends, the same
-gateway code that runs on GKE; the real-GPU drills are
+gateway code that ran on GKE; the real-GPU drills are
 [further down](#the-drill-repeated-for-real-up-to-a-genuine-spot-preemption)):
 
 | Metric | Value |
@@ -38,9 +42,14 @@ gateway code that runs on GKE; the real-GPU drills are
 | p50 / p95 latency | 892 ms / 1,166 ms |
 | Recovery mechanism | 1 half-open probe (no thundering herd) |
 
-Reproduce it yourself, no cloud, no GPU, no API keys needed:
+Reproduce it yourself, no cloud, no GPU, no API keys needed. You need Docker
+and Python 3.12:
 
 ```bash
+python3.12 -m venv services/gateway/.venv   # used by make test and make evals
+source services/gateway/.venv/bin/activate  # the demos' load generator needs httpx
+pip install -r services/gateway/requirements-dev.txt
+
 make up      # full stack on docker-compose: gateway, mock backends, redis,
              # prometheus, grafana, jaeger
 make demo    # 60s load + kill + revive; watch localhost:3000/d/forge-overview
@@ -51,9 +60,10 @@ make demo-regions  # two regions behind a load balancer; one loses every backend
 `make demo-regions` is the next failure up: not a dead primary, but a region
 where nothing can answer. Measured on a laptop with mock backends, 12
 concurrent clients that never retry: region b took all the traffic after
-about 11 seconds, and region a rejoined by itself once its backends were
-back. 1,310 requests succeeded and **144 failed**, all of them inside those
-11 seconds. Unlike the in-region failover this one isn't free: see
+about 10 seconds, and region a rejoined by itself about 10 seconds after its
+backends came back. In the latest run (Dec 2026) 1,321 requests succeeded and
+**129 failed**, all of them before the failover; an earlier run lost 144.
+Unlike the in-region failover this one isn't free: see
 [architecture.md §11](docs/architecture.md#11-more-than-one-region).
 
 ## Architecture
@@ -67,7 +77,7 @@ flowchart LR
 
     A & B -->|"API key · OpenAI protocol"| G
 
-    subgraph cluster ["GKE, Terraform-provisioned · private nodes · Cloud NAT"]
+    subgraph cluster ["Kubernetes, Terraform-provisioned · private nodes · Cloud NAT"]
         G["<b>Forge Gateway</b><br/>auth → quota → cache → queue → route"]
         R[("Redis<br/>quotas · response cache")]
         V["vLLM · Qwen2.5-3B<br/>spot T4 · scale-to-zero"]
@@ -135,15 +145,15 @@ GPU batch capacity is the scarce resource worth protecting.
   a 30-second-notice spot T4 acceptable as the primary backend. Deleting
   the vLLM app scales the GPU pool, and its bill, to zero.
 
-## Running in production on GKE
+## The GKE build (July 2026, archived)
 
-The platform runs live on a GKE cluster provisioned entirely by
+The platform ran on a GKE cluster provisioned entirely by
 [Terraform](infra/gcp/): custom VPC, Cloud NAT, **nodes with no
 public IPs**, workload identity (no key files anywhere), a spot CPU pool
 for services and a spot T4 pool that autoscales 0→1 only when the vLLM
 pod schedules.
 
-Deployment is GitOps end-to-end: one `kubectl apply` of the
+Deployment was GitOps end-to-end, and the AWS port keeps it: one `kubectl apply` of the
 [ArgoCD root app](deploy/argocd/root-app.yaml), and every service, chart
 bump, and config change after that ships by git push (`prune` +
 `selfHeal` keep the cluster converged to the repo).
@@ -164,13 +174,14 @@ saw an error. The failover architecture validated itself on day one.
 
 ### The drill, repeated for real, up to a genuine spot preemption
 
-The demo above uses mock backends; these didn't. Same gateway on GKE,
-primary = actual vLLM serving Qwen2.5-3B on the spot T4. Two escalating
-drills:
+The demo above mocks both backends; here the primary was real: the same
+gateway on GKE, with actual vLLM serving Qwen2.5-3B on the spot T4. The
+fallback was still `mock-gemini`, so these drills prove the failover path, not
+Gemini's latency or rate limits. Two escalating drills:
 
 **Drill 1, pod kill.** `kubectl delete pod --grace-period=0 --force`
 mid-load, in-flight batched requests and all: 892 requests, 96 via vLLM
-before the kill, 796 via Gemini after in-request failover, **0 × 5xx**,
+before the kill, 796 via the mock fallback after in-request failover, **0 × 5xx**,
 p95 2.4 s.
 
 **Drill 2, real preemption.** `gcloud compute instances
@@ -184,7 +195,7 @@ image pull, model download. Load generator ran **inside the cluster**
 |---|---|
 | Requests completed | 1,032 |
 | Served by vLLM until the node was reclaimed | 264 |
-| Served by Gemini after in-request failover | 768 |
+| Served by the mock fallback after in-request failover | 768 |
 | Client-visible failures (5xx) | **0** |
 | p50 / p95 latency | 597 ms / 2.4 s |
 
@@ -199,7 +210,7 @@ provisions), the model reloads, readiness passes, and the breaker's
 half-open probe brings traffic home (~5–10 min pod-level, ~10–15 min
 node-level; see the [runbook](docs/runbook-gpu-node-loss.md)).
 
-### Moving to AWS (in progress, Sept 2026)
+### Moving to AWS (in progress)
 
 The GKE build above is archived in [`infra/gcp/`](infra/gcp/). The AWS
 port lives in [`infra/aws/`](infra/aws/) and is written, validated, and
@@ -230,6 +241,10 @@ commits the new immutable tag into the Helm values, which is what ArgoCD
 rolls out. CI never touches the cluster; every deploy is a revertable
 commit. A gateway regression, a broken chart value, or a failed drill
 blocks the artifact from ever existing.
+
+Publishing and promoting are off until the AWS side exists (the `AWS_PUBLISH`
+repo variable turns them on), so today CI stops after the evals. The two-region
+demo isn't part of CI.
 
 ## Observability
 
