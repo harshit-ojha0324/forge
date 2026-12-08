@@ -27,10 +27,7 @@ import time
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
 
-try:  # langgraph >= 1.0
-    from langchain.agents import create_agent as create_react_agent
-except ImportError:  # older langgraph
-    from langgraph.prebuilt import create_react_agent
+from langchain.agents import create_agent
 
 GATEWAY_URL = os.environ.get("FORGE_GATEWAY_URL", "http://localhost:8080/v1")
 API_KEY = os.environ.get("FORGE_API_KEY", "forge-sc-localdev-key")
@@ -75,7 +72,7 @@ def build_agent():
         temperature=0.2,
         timeout=60,
     )
-    return create_react_agent(llm, [get_traffic, get_bus_delays, get_air_quality])
+    return create_agent(llm, [get_traffic, get_bus_delays, get_air_quality])
 
 
 def run_once(agent, prompt: str) -> str:

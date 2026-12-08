@@ -1,7 +1,6 @@
 # Platform eval set: 20 prompts spanning the smart-city agent's domains.
 # Platform checks (CI, works against mocks): every prompt must return 200
 # with non-empty content inside the latency SLO.
-# Quality checks (real models only): grounded-response heuristics.
 slo_latency_s: 5.0
 
 prompts:

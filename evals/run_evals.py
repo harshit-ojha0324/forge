@@ -149,25 +149,22 @@ async def run(args) -> int:
 
         # failover drill: break the primary, prove clients don't notice
         if args.drill:
-            if not args.mock_control:
-                report.add("failover-drill", False, "--mock-control required")
-            else:
-                async with httpx.AsyncClient(timeout=10) as ctl:
-                    await ctl.post(f"{args.mock_control}/control", json={"fail": True})
-                    try:
-                        r = await client.post(
-                            "/v1/chat/completions",
-                            json=chat_body("drill during outage"),
-                            headers=headers,
-                        )
-                        backend = r.headers.get("x-forge-backend")
-                        report.add(
-                            "failover-drill",
-                            r.status_code == 200 and backend != "vllm",
-                            f"HTTP {r.status_code} via {backend}",
-                        )
-                    finally:
-                        await ctl.post(f"{args.mock_control}/control", json={"fail": False})
+            async with httpx.AsyncClient(timeout=10) as ctl:
+                await ctl.post(f"{args.mock_control}/control", json={"fail": True})
+                try:
+                    r = await client.post(
+                        "/v1/chat/completions",
+                        json=chat_body("drill during outage"),
+                        headers=headers,
+                    )
+                    backend = r.headers.get("x-forge-backend")
+                    report.add(
+                        "failover-drill",
+                        r.status_code == 200 and backend != "vllm",
+                        f"HTTP {r.status_code} via {backend}",
+                    )
+                finally:
+                    await ctl.post(f"{args.mock_control}/control", json={"fail": False})
 
     total, failed = len(report.results), len(report.failed)
     print(f"\n{total - failed}/{total} checks passed")
