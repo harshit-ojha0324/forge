@@ -12,14 +12,6 @@ service:
   type: ClusterIP
   port: 8080
 
-serviceAccount:
-  create: true
-  name: gateway
-  # Cloud identity hooks, e.g. on GKE:
-  #   iam.gke.io/gcp-service-account: <sa>@<project>.iam.gserviceaccount.com
-  # EKS Pod Identity needs no annotation (the association lives in AWS).
-  annotations: {}
-
 # Rendered into the pod as FORGE_* env. Values here are the GKE defaults;
 # docker-compose overrides the same knobs locally.
 env:
@@ -39,24 +31,8 @@ env:
 # existing Secret so they never live in git.
 envFromSecret: ""
 
-# Lab-grade tenant config rendered into a Secret — used only when
-# tenantsExistingSecret is empty. Production keys live in a Secret
-# created out-of-band (kubectl create secret ... from a git-ignored
-# file); git only carries the reference.
-tenants:
-  - name: smart-city-agents
-    api_key: forge-sc-CHANGE-ME
-    daily_token_quota: 500000
-    weight: 2 # fair-queue share under contention
-  - name: demo
-    api_key: forge-demo-CHANGE-ME
-    daily_token_quota: 100000
-  # A service with customers of its own: every request names one in
-  # X-Forge-Subtenant, and the quota and weight apply to each of them.
-  # - name: atlas
-  #   api_key: forge-atlas-CHANGE-ME
-  #   daily_token_quota: 200000
-  #   delegate: true
+# Tenant keys live in a Secret created out-of-band (docs/aws-setup.md), so
+# git only carries its name. Format: deploy/local/tenants.yaml.
 tenantsExistingSecret: "forge-tenants-prod"
 
 # Two replicas on spot nodes: never let a drain take both at once.

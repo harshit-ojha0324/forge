@@ -13,13 +13,7 @@ spec:
     metadata:
       labels:
         {{- include "forge-gateway.selectorLabels" . | nindent 8 }}
-      annotations:
-        # Restart pods when chart-rendered tenant config changes. (An
-        # out-of-band tenantsExistingSecret is hot-reloaded by the gateway
-        # itself — FORGE_TENANTS_RELOAD_S — so rotation needs no restart.)
-        checksum/tenants: {{ .Values.tenants | toYaml | sha256sum }}
     spec:
-      serviceAccountName: {{ .Values.serviceAccount.name }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -77,4 +71,5 @@ spec:
       volumes:
         - name: tenants
           secret:
-            secretName: {{ .Values.tenantsExistingSecret | default "forge-gateway-tenants" }}
+            # Edits are hot-reloaded (FORGE_TENANTS_RELOAD_S): no restart.
+            secretName: {{ .Values.tenantsExistingSecret }}

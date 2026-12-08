@@ -1,5 +1,9 @@
-# Local development tenants only. In GKE this file comes from a Kubernetes
-# Secret rendered by Helm — never commit real keys.
+# Local development tenants only. On a cluster this file comes from the
+# Secret named by the chart's tenantsExistingSecret: never commit real keys.
+# Optional per tenant:
+#   weight: 2       ~2x the fair-queue share of weight 1 under contention
+#   delegate: true  each request names a customer in X-Forge-Subtenant, and
+#                   the quota and weight apply to each customer
 tenants:
   - name: smart-city-agents
     api_key: forge-sc-localdev-key
