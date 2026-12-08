@@ -13,7 +13,7 @@ from .admission import AdmissionController
 from .backends import Backend
 from .breaker import CircuitBreaker
 from .cache import ResponseCache
-from .config import Settings, get_settings, load_tenants, tenants_fingerprint
+from .config import Settings, load_tenants, tenants_fingerprint
 from .quotas import QuotaManager
 from .routes import router
 from .tracing import setup_tracing
@@ -49,7 +49,7 @@ async def _watch_tenants(state, interval_s: float) -> None:
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
-    settings = settings or get_settings()
+    settings = settings or Settings()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -80,9 +80,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.http,
         )
         app.state.quotas = QuotaManager(app.state.redis)
-        app.state.cache = ResponseCache(
-            app.state.redis, settings.cache_ttl_s, settings.cache_enabled
-        )
+        app.state.cache = ResponseCache(app.state.redis, settings.cache_ttl_s)
         app.state.admission = AdmissionController(
             settings.max_concurrency,
             settings.queue_max_waiting,
@@ -91,9 +89,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.breaker = CircuitBreaker(
             settings.breaker_failure_threshold, settings.breaker_cooldown_s
         )
-        app.state.tracer = setup_tracing(
-            settings.otel_service_name, settings.otel_exporter_otlp_endpoint
-        )
+        app.state.tracer = setup_tracing(settings.otel_exporter_otlp_endpoint)
         # queue/in-flight gauges are maintained by AdmissionController
         watcher = (
             asyncio.create_task(_watch_tenants(app.state, settings.tenants_reload_s))

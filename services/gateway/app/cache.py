@@ -41,13 +41,12 @@ def cache_key(tenant: str, payload: dict) -> str:
 
 
 class ResponseCache:
-    def __init__(self, redis: aioredis.Redis, ttl_s: int, enabled: bool = True):
+    def __init__(self, redis: aioredis.Redis, ttl_s: int):
         self._redis = redis
         self._ttl_s = ttl_s
-        self.enabled = enabled
 
     async def get(self, tenant: str, payload: dict) -> dict | None:
-        if not (self.enabled and is_cacheable(payload)):
+        if not is_cacheable(payload):
             return None
         try:
             raw = await self._redis.get(cache_key(tenant, payload))
@@ -59,7 +58,7 @@ class ResponseCache:
         return json.loads(raw) if raw else None
 
     async def put(self, tenant: str, payload: dict, response: dict) -> bool:
-        if not (self.enabled and is_cacheable(payload)):
+        if not is_cacheable(payload):
             return False
         try:
             await self._redis.set(

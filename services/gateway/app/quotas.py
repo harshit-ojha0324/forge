@@ -29,9 +29,8 @@ log = logging.getLogger("forge.quotas")
 USAGE_KEY_TTL_S = 3 * 24 * 3600  # keep a few days for the spend dashboard
 
 
-def _usage_key(tenant: str, day: dt.date | None = None) -> str:
-    day = day or dt.datetime.now(dt.timezone.utc).date()
-    return f"forge:usage:{tenant}:{day.strftime('%Y%m%d')}"
+def _usage_key(tenant: str) -> str:
+    return f"forge:usage:{tenant}:{dt.datetime.now(dt.timezone.utc):%Y%m%d}"
 
 
 class QuotaManager:

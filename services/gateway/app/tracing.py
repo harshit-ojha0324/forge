@@ -9,14 +9,14 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
 
-def setup_tracing(service_name: str, otlp_endpoint: str) -> trace.Tracer:
+def setup_tracing(otlp_endpoint: str) -> trace.Tracer:
     if otlp_endpoint:
         from opentelemetry.exporter.otlp.proto.http.trace_exporter import (
             OTLPSpanExporter,
         )
 
         provider = TracerProvider(
-            resource=Resource.create({"service.name": service_name})
+            resource=Resource.create({"service.name": "forge-gateway"})
         )
         provider.add_span_processor(
             BatchSpanProcessor(OTLPSpanExporter(endpoint=f"{otlp_endpoint}/v1/traces"))

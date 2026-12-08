@@ -4,7 +4,6 @@ Everything is driven by environment variables so the same image runs
 locally (docker-compose) and on GKE (Helm values -> env).
 """
 import hashlib
-from functools import lru_cache
 from pathlib import Path
 
 import yaml
@@ -34,9 +33,6 @@ class Settings(BaseSettings):
     fallback_api_key: str = "not-needed"
     fallback_model: str = "gemini-2.0-flash"
 
-    # Public alias clients use in the `model` field.
-    model_alias: str = "forge-default"
-
     # Admission control.
     max_concurrency: int = 8
     queue_max_waiting: int = 32
@@ -51,7 +47,6 @@ class Settings(BaseSettings):
     connect_timeout_s: float = 2.0
 
     # Response cache.
-    cache_enabled: bool = True
     cache_ttl_s: int = 300
 
     redis_url: str = "redis://redis:6379/0"
@@ -67,14 +62,8 @@ class Settings(BaseSettings):
     tenants_reload_s: float = 30.0
 
     otel_exporter_otlp_endpoint: str = ""
-    otel_service_name: str = "forge-gateway"
 
     model_config = {"env_prefix": "FORGE_", "protected_namespaces": ()}
-
-
-@lru_cache
-def get_settings() -> Settings:
-    return Settings()
 
 
 def tenants_fingerprint(path: str) -> str:

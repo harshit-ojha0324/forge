@@ -40,6 +40,7 @@ from .errors import (
 
 router = APIRouter()
 
+MODEL_ALIAS = "forge-default"  # what clients send as `model`
 SUBTENANT_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 # The event loop only weakly references tasks: without a strong reference
@@ -148,11 +149,10 @@ async def readyz(request: Request):
 
 
 @router.get("/v1/models")
-async def models(request: Request):
-    alias = request.app.state.settings.model_alias
+async def models():
     return {
         "object": "list",
-        "data": [{"id": alias, "object": "model", "owned_by": "forge"}],
+        "data": [{"id": MODEL_ALIAS, "object": "model", "owned_by": "forge"}],
     }
 
 
@@ -299,10 +299,10 @@ async def _forward_stream(
     outcome = "ok"
     try:
         async for line in handle.aiter_lines():
-            if not first_token_seen and line.startswith("data:"):
-                metrics.TTFT.labels(backend.name).observe(time.monotonic() - started)
-                first_token_seen = True
             if line.startswith("data:"):
+                if not first_token_seen:
+                    metrics.TTFT.labels(backend.name).observe(time.monotonic() - started)
+                    first_token_seen = True
                 data = line[5:].strip()
                 if data and data != "[DONE]":
                     try:
