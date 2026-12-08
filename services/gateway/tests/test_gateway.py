@@ -246,6 +246,54 @@ async def test_streaming_passthrough(client):
 
 
 @respx.mock
+async def test_a_finished_deterministic_stream_is_cached_for_both_kinds_of_client(client):
+    route = respx.post(PRIMARY).respond(
+        content=sse_body(["Hel", "lo"]), headers={"content-type": "text/event-stream"}
+    )
+    body = chat_request(stream=True, temperature=0)
+    first = await client.post("/v1/chat/completions", json=body, headers=AUTH)
+    assert first.headers["x-forge-cache"] == "miss"
+    await asyncio.sleep(0.05)  # the finalize task stores it
+
+    again = await client.post("/v1/chat/completions", json=body, headers=AUTH)
+    assert again.headers["x-forge-cache"] == "hit" and again.headers["x-forge-backend"] == "cache"
+    assert again.headers["content-type"].startswith("text/event-stream")
+    assert '"content": "Hello"' in again.text and again.text.rstrip().endswith("data: [DONE]")
+
+    unary = await client.post("/v1/chat/completions", json=chat_request(temperature=0), headers=AUTH)
+    assert unary.headers["x-forge-cache"] == "hit"
+    assert unary.json()["choices"][0]["message"]["content"] == "Hello"
+    assert route.call_count == 1
+
+
+@respx.mock
+async def test_a_cut_off_stream_is_not_cached(client):
+    chunk = json.dumps({"choices": [{"index": 0, "delta": {"content": "Half an ans"}}]})
+    route = respx.post(PRIMARY).respond(
+        content=f"data: {chunk}\n\n".encode(), headers={"content-type": "text/event-stream"}
+    )
+    body = chat_request(stream=True, temperature=0)
+    await client.post("/v1/chat/completions", json=body, headers=AUTH)
+    await asyncio.sleep(0.05)
+    again = await client.post("/v1/chat/completions", json=body, headers=AUTH)
+    assert again.headers["x-forge-cache"] == "miss"
+    assert route.call_count == 2
+
+
+@respx.mock
+async def test_a_sampled_stream_is_not_cached(client):
+    route = respx.post(PRIMARY).respond(
+        content=sse_body(["Hi"]), headers={"content-type": "text/event-stream"}
+    )
+    body = chat_request(stream=True, temperature=0.7)
+    first = await client.post("/v1/chat/completions", json=body, headers=AUTH)
+    assert first.headers["x-forge-cache"] == "bypass"
+    await asyncio.sleep(0.05)
+    await client.post("/v1/chat/completions", json=body, headers=AUTH)
+    assert route.call_count == 2
+
+
+@respx.mock
 async def test_streaming_fails_over_before_first_token(client):
     respx.post(PRIMARY).respond(status_code=503)
     respx.post(FALLBACK).respond(

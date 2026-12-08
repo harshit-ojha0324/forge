@@ -205,9 +205,12 @@ async def chat_completions(request: Request):
             metrics.CACHE_EVENTS.labels(result="hit").inc()
             metrics.REQUESTS.labels(metrics.tenant_label(tenant.name), "cache", "ok").inc()
             span.set_attribute("forge.backend", "cache")
-            return JSONResponse(
-                cached, headers={"x-forge-backend": "cache", "x-forge-cache": "hit"}
-            )
+            headers = {"x-forge-backend": "cache", "x-forge-cache": "hit"}
+            if payload.get("stream"):
+                return StreamingResponse(
+                    _replay_as_stream(cached), media_type="text/event-stream", headers=headers
+                )
+            return JSONResponse(cached, headers=headers)
         if is_cacheable(payload):
             metrics.CACHE_EVENTS.labels(result="miss").inc()
 
@@ -281,8 +284,25 @@ async def _handle_stream(state, tenant, payload, span, started) -> StreamingResp
     return StreamingResponse(
         _forward_stream(state, tenant, payload, handle, backend_used, started),
         media_type="text/event-stream",
-        headers={"x-forge-backend": backend_used.name, "x-forge-cache": "bypass"},
+        headers={
+            "x-forge-backend": backend_used.name,
+            "x-forge-cache": "miss" if is_cacheable(payload) else "bypass",
+        },
     )
+
+
+async def _replay_as_stream(cached: dict):
+    """A cached completion as one SSE chunk, so a streaming client reads a hit
+    the same way it reads a miss."""
+    content = cached["choices"][0]["message"]["content"]
+    chunk = {
+        "object": "chat.completion.chunk",
+        "choices": [
+            {"index": 0, "delta": {"role": "assistant", "content": content}, "finish_reason": "stop"}
+        ],
+    }
+    yield f"data: {json.dumps(chunk)}\n\n"
+    yield "data: [DONE]\n\n"
 
 
 async def _forward_stream(
@@ -296,6 +316,8 @@ async def _forward_stream(
     prompt_toks = 0
     completion_toks = 0
     completion_chars = 0
+    parts: list[str] = []  # the answer, kept to cache it once the stream finishes
+    finished = False  # [DONE] seen: a cut-off stream must never be replayed as whole
     outcome = "ok"
     try:
         async for line in handle.aiter_lines():
@@ -304,6 +326,7 @@ async def _forward_stream(
                     metrics.TTFT.labels(backend.name).observe(time.monotonic() - started)
                     first_token_seen = True
                 data = line[5:].strip()
+                finished = finished or data == "[DONE]"
                 if data and data != "[DONE]":
                     try:
                         chunk = json.loads(data)
@@ -314,6 +337,7 @@ async def _forward_stream(
                         for choice in chunk.get("choices", []):
                             delta = (choice.get("delta") or {}).get("content") or ""
                             completion_chars += len(delta)
+                            parts.append(delta)
                     except json.JSONDecodeError:
                         pass
             yield line + "\n"
@@ -333,11 +357,30 @@ async def _forward_stream(
         metrics.TOKENS.labels(metrics.tenant_label(tenant.name), "completion").inc(completion_toks)
         metrics.LATENCY.labels(backend.name).observe(time.monotonic() - started)
         metrics.REQUESTS.labels(metrics.tenant_label(tenant.name), backend.name, outcome).inc()
-        _spawn(_finalize_stream(state, tenant, handle, prompt_toks + completion_toks))
+        completion = None
+        if outcome == "ok" and finished and parts:
+            completion = {
+                "object": "chat.completion",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "".join(parts)},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": prompt_toks,
+                    "completion_tokens": completion_toks,
+                    "total_tokens": prompt_toks + completion_toks,
+                },
+            }
+        _spawn(_finalize_stream(state, tenant, payload, handle, prompt_toks + completion_toks, completion))
 
 
-async def _finalize_stream(state, tenant, handle, total_tokens: int):
+async def _finalize_stream(state, tenant, payload, handle, total_tokens: int, completion: dict | None):
     try:
         await handle.aclose()
     finally:
         await state.quotas.consume(tenant, total_tokens)
+        if completion and await state.cache.put(tenant.name, payload, completion):
+            metrics.CACHE_EVENTS.labels(result="store").inc()

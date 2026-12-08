@@ -108,10 +108,10 @@ def test_cache_key_is_per_tenant():
     assert cache_key("alpha", a) != cache_key("beta", a)
 
 
-def test_only_deterministic_nonstreaming_is_cacheable():
+def test_only_deterministic_is_cacheable():
     assert is_cacheable({"temperature": 0})
+    assert is_cacheable({"temperature": 0, "stream": True})  # streaming doesn't change the answer
     assert not is_cacheable({"temperature": 0.7})
-    assert not is_cacheable({"temperature": 0, "stream": True})
     assert not is_cacheable({})  # temperature defaults to 1.0
 
 

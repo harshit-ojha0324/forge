@@ -1,9 +1,10 @@
 """Redis response cache.
 
-Only deterministic, non-streaming requests are cached (temperature == 0,
-stream == false): with sampling enabled, identical prompts legitimately
-produce different completions, and replaying one would silently change
-model behaviour. The key hashes the whole request minus a few fields that
+Only deterministic requests are cached (temperature == 0): with sampling
+enabled, identical prompts legitimately produce different completions, and
+replaying one would silently change model behaviour. Streaming doesn't change
+the completion, so a streamed answer is stored once it finishes and a hit is
+served to streaming and unary clients alike (routes.py replays it as SSE). The key hashes the whole request minus a few fields that
 cannot change the output, so any parameter (tools, response_format, seed,
 ...) is a different entry: an unknown field costs a miss, never a wrong
 answer. Entries are per tenant: a shared hit would tell one tenant what
@@ -29,7 +30,7 @@ IGNORED_KEYS = frozenset({"stream", "stream_options", "user", "metadata"})
 
 
 def is_cacheable(payload: dict) -> bool:
-    return not payload.get("stream", False) and payload.get("temperature", 1.0) == 0
+    return payload.get("temperature", 1.0) == 0
 
 
 def cache_key(tenant: str, payload: dict) -> str:

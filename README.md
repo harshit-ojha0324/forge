@@ -131,7 +131,9 @@ GPU batch capacity is the scarce resource worth protecting.
   bugs shouldn't look like outages, and the gateway's misconfiguration
   shouldn't look like the client's bad key.
 - **Only `temperature=0` is cached, per tenant.** Replaying one sample
-  from a sampling distribution silently changes model behaviour. The key
+  from a sampling distribution silently changes model behaviour. A
+  streamed answer is stored once it finishes, and a hit is replayed as a
+  stream to streaming clients. The key
   hashes the whole request (`tools`, `response_format`, `seed`, ...) and
   is scoped per tenant, so a hit can't reveal what another tenant asked.
 - **Quota checks at admission, charges after the response.** Pre-reserving
